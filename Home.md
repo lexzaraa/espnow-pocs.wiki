@@ -102,9 +102,119 @@ void loop() {
 
 
 ## Práctica 2: Comunicación con broadcast
+
 **Objetivo:** enviar un mensaje a todas las placas en el alcance usando FF:FF:FF:FF:FF:FF.
+
 **Diferencia clave:** en broadcast no hay ACK; "Enviado" no garantiza recepción.
-**Resultado:** [captura o video]
+
+**Código usando en src/main.cpp:**
+#include <Arduino.h>
+#include <WiFi.h>
+#include <esp_wifi.h>
+#include <esp_now.h>
+#include <esp_mac.h>
+
+// ===== CONFIGURACIÓN: deja activa SOLO UNA de las dos líneas =====
+#define SOY_MAC          // Mac: déjala así
+// #define SOY_WINDOWS   // Windows: comenta la de arriba y quita los // de esta
+// =================================================================
+
+#if defined(SOY_MAC)
+  uint8_t peerMac[] = {0x68, 0xEE, 0x8F, 0x4C, 0x45, 0xF0};  // MAC de la Windows
+  const char *miNombre = "Mac";
+#elif defined(SOY_WINDOWS)
+  uint8_t peerMac[] = {0x7C, 0x4F, 0xAD, 0xB7, 0x71, 0x18};  // MAC de la Mac
+  const char *miNombre = "Windows";
+#else
+  #error "Define SOY_MAC o SOY_WINDOWS"
+#endif
+
+typedef struct struct_message {
+  char from[16];
+  char text[32];
+  uint32_t counter;
+} struct_message;
+
+struct_message outgoing;
+struct_message incoming;
+uint32_t counter = 0;
+unsigned long lastSend = 0;
+
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 3, 0)
+void onSent(const wifi_tx_info_t *info, esp_now_send_status_t status) {
+#else
+void onSent(const uint8_t *mac, esp_now_send_status_t status) {
+#endif
+  Serial.println(status == ESP_NOW_SEND_SUCCESS ? "  -> Entregado" : "  -> Falló la entrega");
+}
+
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+void onReceive(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
+  const uint8_t *mac = info->src_addr;
+#else
+void onReceive(const uint8_t *mac, const uint8_t *data, int len) {
+#endif
+  if (len != sizeof(incoming)) {
+    Serial.printf("Tamaño inesperado: %d bytes\n", len);
+    return;
+  }
+  memcpy(&incoming, data, sizeof(incoming));
+  Serial.printf("[RECIBIDO] de %s (%02X:%02X:%02X:%02X:%02X:%02X) | \"%s\" | contador: %lu\n",
+                incoming.from, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
+                incoming.text, (unsigned long)incoming.counter);
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(3000);
+
+  WiFi.mode(WIFI_STA);
+  delay(100);
+
+  esp_wifi_set_promiscuous(true);
+  esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
+  esp_wifi_set_promiscuous(false);
+
+  uint8_t mac[6];
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  Serial.printf("\nSoy %s | Mi MAC: %02X:%02X:%02X:%02X:%02X:%02X\n",
+                miNombre, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
+  if (esp_now_init() != ESP_OK) {
+    Serial.println("Error al iniciar ESP-NOW");
+    return;
+  }
+  esp_now_register_send_cb(onSent);
+  esp_now_register_recv_cb(onReceive);
+
+  esp_now_peer_info_t peerInfo = {};
+  memcpy(peerInfo.peer_addr, peerMac, 6);
+  peerInfo.channel = 1;
+  peerInfo.encrypt = false;
+
+  if (esp_now_add_peer(&peerInfo) != ESP_OK) {
+    Serial.println("Error al agregar el peer");
+    return;
+  }
+  Serial.println("ESP-NOW listo: enviando y recibiendo...");
+}
+
+void loop() {
+  if (millis() - lastSend >= 2000) {
+    lastSend = millis();
+
+    strncpy(outgoing.from, miNombre, sizeof(outgoing.from));
+    strncpy(outgoing.text, "Hola desde el otro lado", sizeof(outgoing.text));
+    outgoing.counter = counter++;
+
+    Serial.printf("[ENVIANDO] #%lu ... ", (unsigned long)outgoing.counter);
+    esp_err_t result = esp_now_send(peerMac, (uint8_t *)&outgoing, sizeof(outgoing));
+    if (result != ESP_OK) {
+      Serial.printf("error al enviar (código %d)\n", result);
+    }
+  }
+}
+
 
 ## Práctica 3: Comunicación bidireccional
 _(pendiente)_
