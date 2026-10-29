@@ -115,78 +115,24 @@ void loop() {
 #include <esp_now.h>
 #include <esp_mac.h>
 
-// ===== CONFIGURACIÓN: deja activa SOLO UNA de las dos líneas =====
-#define SOY_MAC          // Mac: déjala así
-// #define SOY_WINDOWS   // Windows: comenta la de arriba y quita los // de esta
-// =================================================================
-
-// Quita los // para la segunda ronda de pruebas con modo Long Range.
-// IMPORTANTE: debe estar activado en las DOS placas o no se hablan.
-// #define USAR_LR
-
-#if defined(SOY_MAC)
-  uint8_t peerMac[] = {0x68, 0xEE, 0x8F, 0x4C, 0x45, 0xF0};  // MAC de la Windows
-  const char *miNombre = "Mac";
-#elif defined(SOY_WINDOWS)
-  uint8_t peerMac[] = {0x7C, 0x4F, 0xAD, 0xB7, 0x71, 0x18};  // MAC de la Mac
-  const char *miNombre = "Windows";
-#else
-  #error "Define SOY_MAC o SOY_WINDOWS"
-#endif
+// Dirección de broadcast: llega a todas las placas que estén escuchando
+uint8_t broadcastMac[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
 typedef struct struct_message {
-  char from[16];
+  char text[32];
   uint32_t counter;
 } struct_message;
 
 struct_message outgoing;
-struct_message incoming;
 uint32_t counter = 0;
-unsigned long lastSend = 0;
-
-// Estadísticas de lo que RECIBO
-uint32_t lastSeq = 0;
-uint32_t recibidos = 0;
-uint32_t perdidos = 0;
-bool primero = true;
-
-// Estadísticas de mis ENVÍOS (ACK)
-uint32_t envOk = 0;
-uint32_t envFail = 0;
 
 #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 3, 0)
 void onSent(const wifi_tx_info_t *info, esp_now_send_status_t status) {
 #else
 void onSent(const uint8_t *mac, esp_now_send_status_t status) {
 #endif
-  if (status == ESP_NOW_SEND_SUCCESS) envOk++; else envFail++;
-}
-
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
-void onReceive(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
-  int rssi = info->rx_ctrl->rssi;
-#else
-void onReceive(const uint8_t *mac, const uint8_t *data, int len) {
-  int rssi = 0;  // en el core 2.x no se obtiene tan directo
-#endif
-  if (len != sizeof(incoming)) return;
-  memcpy(&incoming, data, sizeof(incoming));
-
-  // Si el contador del otro baja, se reinició: reseteo estadísticas
-  if (primero || incoming.counter <= lastSeq) {
-    recibidos = 0;
-    perdidos = 0;
-    primero = false;
-  } else {
-    perdidos += (incoming.counter - lastSeq - 1);
-  }
-  lastSeq = incoming.counter;
-  recibidos++;
-
-  float pct = 100.0f * perdidos / (recibidos + perdidos);
-  Serial.printf("[RX] de %s | RSSI: %d dBm | #%lu | recibidos: %lu | perdidos: %lu (%.1f%%)\n",
-                incoming.from, rssi, (unsigned long)incoming.counter,
-                (unsigned long)recibidos, (unsigned long)perdidos, pct);
+  // En broadcast no hay ACK: esto solo indica que el mensaje salió
+  Serial.println(status == ESP_NOW_SEND_SUCCESS ? "  -> Enviado (broadcast)" : "  -> Error al enviar");
 }
 
 void setup() {
@@ -196,60 +142,44 @@ void setup() {
   WiFi.mode(WIFI_STA);
   delay(100);
 
-#ifdef USAR_LR
-  esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G |
-                                     WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
-  Serial.println("Modo: LONG RANGE");
-#else
-  Serial.println("Modo: NORMAL");
-#endif
-
-  WiFi.setTxPower(WIFI_POWER_19_5dBm);  // máxima potencia de transmisión
-
   esp_wifi_set_promiscuous(true);
   esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
   esp_wifi_set_promiscuous(false);
 
   uint8_t mac[6];
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
-  Serial.printf("Soy %s | Mi MAC: %02X:%02X:%02X:%02X:%02X:%02X\n",
-                miNombre, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  Serial.printf("\nMi MAC (emisor broadcast): %02X:%02X:%02X:%02X:%02X:%02X\n",
+                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
   if (esp_now_init() != ESP_OK) {
     Serial.println("Error al iniciar ESP-NOW");
     return;
   }
   esp_now_register_send_cb(onSent);
-  esp_now_register_recv_cb(onReceive);
 
   esp_now_peer_info_t peerInfo = {};
-  memcpy(peerInfo.peer_addr, peerMac, 6);
+  memcpy(peerInfo.peer_addr, broadcastMac, 6);
   peerInfo.channel = 1;
-  peerInfo.encrypt = false;
+  peerInfo.encrypt = false;  // broadcast no soporta encripción
 
   if (esp_now_add_peer(&peerInfo) != ESP_OK) {
-    Serial.println("Error al agregar el peer");
+    Serial.println("Error al agregar el peer de broadcast");
     return;
   }
-  Serial.println("Prueba de distancia lista.");
+  Serial.println("Broadcast listo, enviando cada 2 segundos...");
 }
 
 void loop() {
-  if (millis() - lastSend >= 500) {
-    lastSend = millis();
+  strcpy(outgoing.text, "Broadcast desde la Mac");
+  outgoing.counter = counter++;
 
-    strncpy(outgoing.from, miNombre, sizeof(outgoing.from));
-    outgoing.counter = counter++;
-    esp_now_send(peerMac, (uint8_t *)&outgoing, sizeof(outgoing));
-
-    // Cada 20 envíos (10 s) muestro cuántos recibieron ACK
-    if (counter % 20 == 0) {
-      Serial.printf("[TX] ACK recibidos: %lu | sin ACK: %lu\n",
-                    (unsigned long)envOk, (unsigned long)envFail);
-      envOk = 0;
-      envFail = 0;
-    }
+  esp_err_t result = esp_now_send(broadcastMac, (uint8_t *)&outgoing, sizeof(outgoing));
+  Serial.printf("Enviando broadcast #%lu ... ", (unsigned long)outgoing.counter);
+  if (result != ESP_OK) {
+    Serial.printf("error al enviar (código %d)\n", result);
   }
+
+  delay(2000);
 }
 
 
@@ -491,7 +421,3 @@ void loop() {
     }
   }
 }
-
-
-## Distancia máxima
-_(se mide en clase)_
