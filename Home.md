@@ -108,6 +108,7 @@ void loop() {
 **Diferencia clave:** en broadcast no hay ACK; "Enviado" no garantiza recepción.
 
 **Código usando en src/main.cpp:**
+
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
