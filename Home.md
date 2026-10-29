@@ -23,13 +23,20 @@
 - "Falló la entrega" → se verificó la MAC del receptor y se fijó el canal WiFi en 1 en ambas placas.
 
 **Código usando en src/main.cpp:** 
+
 #include <Arduino.h>
+
 #include <WiFi.h>
+
 #include <esp_wifi.h>
+
 #include <esp_now.h>
+
 #include <esp_mac.h>
 
+
 // MAC del RECEPTOR (la placa de tu amigo, Windows)
+
 uint8_t receiverMac[] = {0x68, 0xEE, 0x8F, 0x4C, 0x45, 0xF0};
 
 typedef struct struct_message {
